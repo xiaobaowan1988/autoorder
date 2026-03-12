@@ -36,6 +36,7 @@
 ## 核心特性
 
 - **ReAct 推理循环**: Agent 自主规划多步骤订餐流程，调用工具完成任务
+- **Google Chat 集成**: 直接在 Google Chat 中与订餐 Agent 对话，支持富文本卡片和支付按钮
 - **9 个内置工具**: 餐厅搜索、菜单查询、库存检查、下单、确认、取消、配送追踪、用户画像、历史订单
 - **上下文理解**: 支持模糊表达（"和上次一样"、"常吃的那家"）
 - **安全支付**: Human-in-the-loop，Agent 生成支付链接而非自动扣款
@@ -81,6 +82,11 @@ src/autoorder/
 ├── api/            # FastAPI 接口层
 │   ├── app.py
 │   └── routes.py
+├── gchat/          # Google Chat 集成
+│   ├── cards.py    # Cards v2 富文本消息格式化
+│   ├── handler.py  # 事件处理（MESSAGE/ADDED_TO_SPACE等）
+│   ├── routes.py   # Google Chat webhook 路由
+│   └── verify.py   # Bearer token 请求验证
 ├── db/             # 数据持久化层
 │   ├── engine.py
 │   ├── tables.py
@@ -108,3 +114,97 @@ src/autoorder/
 5. **异常处理** → 如薯条售罄，自动建议替代品（烤鸡翅）
 6. **订单确认** → 展示明细和总价，等待用户确认
 7. **生成支付** → `create_order` + `confirm_order` 生成支付链接
+
+## Google Chat 集成
+
+### 架构
+
+```
+Google Chat  ──POST──▶  /api/v1/gchat  ──▶  handler.py  ──▶  AI Agent
+                                                                 │
+Google Chat  ◀──JSON──  cards.py  ◀────────  format_reply  ◀─────┘
+```
+
+Google Chat 将所有用户交互事件（消息、添加到空间等）以 HTTP POST 发送到
+`/api/v1/gchat` 端点。Agent 处理后，返回 Google Chat Cards v2 格式的富文本响应。
+
+### 设置步骤
+
+#### 1. 部署服务
+
+将服务部署到一个公网可访问的 HTTPS 端点（如 Google Cloud Run、Railway、ngrok 本地调试）：
+
+```bash
+# 安装
+pip install -e .
+
+# 配置
+export AUTOORDER_ANTHROPIC_API_KEY="sk-ant-..."
+export AUTOORDER_GOOGLE_CHAT_PROJECT_NUMBER="123456789"  # 可选，用于验证请求
+
+# 启动
+python -m autoorder.main
+```
+
+#### 2. 在 Google Cloud Console 配置 Chat App
+
+1. 前往 [Google Cloud Console](https://console.cloud.google.com/)
+2. 创建或选择一个 GCP 项目
+3. 启用 **Google Chat API**（搜索 "Google Chat API" → 启用）
+4. 进入 **Google Chat API → Configuration** 页面
+5. 填写配置：
+   - **App name**: `智能订餐助手`
+   - **Avatar URL**: （可选，设置一个图标）
+   - **Description**: `AI Agent 驱动的智能订餐服务`
+   - **Functionality**: 勾选 ✅ `Receive 1:1 messages` 和 ✅ `Join spaces and group conversations`
+   - **Connection settings**: 选择 **HTTP endpoint URL**，填入 `https://your-domain.com/api/v1/gchat`
+   - **Authentication Audience**: 选择 `HTTP endpoint URL` 或 `Project Number`
+   - **Visibility**: 选择谁可以使用此 App
+
+6. 点击 **Save**
+
+#### 3. 在 Google Chat 中使用
+
+- **私聊**: 在 Google Chat 中搜索 `智能订餐助手`，直接发消息
+- **群聊**: 将 App 添加到 Chat Space，使用 `@智能订餐助手` 提问
+
+### 消息格式
+
+Agent 的回复会根据内容自动选择格式：
+
+| 场景 | 格式 |
+|------|------|
+| 普通对话 | 纯文本消息 |
+| 包含订单信息 | Cards v2 卡片：菜品列表 + 价格明细 |
+| 需要支付 | 卡片 + 「去支付」按钮（跳转支付链接） |
+
+### 请求验证
+
+Google Chat 发送请求时会附带 Bearer Token。验证配置：
+
+```bash
+# 方式一：使用 GCP 项目号验证
+export AUTOORDER_GOOGLE_CHAT_PROJECT_NUMBER="123456789"
+export AUTOORDER_GOOGLE_CHAT_AUDIENCE_TYPE="PROJECT_NUMBER"
+
+# 方式二：使用 App URL 验证
+export AUTOORDER_GOOGLE_CHAT_APP_URL="https://your-domain.com/api/v1/gchat"
+export AUTOORDER_GOOGLE_CHAT_AUDIENCE_TYPE="APP_URL"
+
+# 开发模式：不配置 PROJECT_NUMBER 则跳过验证
+```
+
+### 本地开发调试
+
+使用 ngrok 将本地服务暴露到公网，方便 Google Chat 调用：
+
+```bash
+# 终端 1：启动服务
+python -m autoorder.main
+
+# 终端 2：暴露到公网
+ngrok http 8000
+
+# 将 ngrok 给出的 HTTPS URL（如 https://xxxx.ngrok.io/api/v1/gchat）
+# 填入 Google Chat API Configuration 的 HTTP endpoint URL
+```

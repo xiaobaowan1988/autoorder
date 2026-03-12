@@ -16,6 +16,11 @@ class Settings(BaseSettings):
     api_host: str = "0.0.0.0"
     api_port: int = 8000
 
+    # Google Chat integration
+    google_chat_project_number: str = ""  # GCP project number for token verification
+    google_chat_audience_type: str = "PROJECT_NUMBER"  # "APP_URL" or "PROJECT_NUMBER"
+    google_chat_app_url: str = ""  # HTTP endpoint URL (when audience_type is APP_URL)
+
     model_config = {"env_prefix": "AUTOORDER_", "env_file": ".env"}
 
 
